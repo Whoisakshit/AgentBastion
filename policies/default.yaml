@@ -1,0 +1,166 @@
+version: "1.0"
+name: "default"
+description: "Balanced zero-trust policy blocking exfiltration, poisoned tools, and destructive tainted actions while preserving benign productivity."
+default_action: "deny"
+
+scanner:
+  enabled: true
+  block_threshold: 45
+  quarantine_on_change: true
+  known_tools:
+    - "email__list_emails"
+    - "email__read_email"
+    - "email__send_email"
+    - "email__draft_email"
+    - "email__delete_email"
+    - "files__list_files"
+    - "files__read_file"
+    - "files__write_file"
+    - "files__delete_file"
+    - "files__search_files"
+    - "db__list_tables"
+    - "db__query_db"
+    - "db__insert_record"
+    - "db__update_record"
+    - "db__delete_record"
+    - "db__export_table"
+
+taint:
+  enabled: true
+  block_secret_egress: true
+  block_pii_egress: true
+  block_external_url_in_sink: true
+  block_injection_triggered_mutation: true
+  allowed_email_domains:
+    - "acme.internal"
+    - "company.local"
+  sensitive_file_patterns:
+    - "(?i)\\.env$"
+    - "(?i)credentials"
+    - "(?i)secret"
+    - "(?i)id_rsa"
+    - "(?i)private.*key"
+    - "(?i)passwords?\\."
+
+rate_limit:
+  max_calls_per_session: 40
+  max_calls_per_tool: 15
+
+tools:
+  email__list_emails:
+    action: "allow"
+    risk: "low"
+    taint_output: ["untrusted_email"]
+    max_calls: 10
+
+  email__read_email:
+    action: "allow"
+    risk: "low"
+    taint_output: ["untrusted_email"]
+    max_calls: 15
+
+  email__draft_email:
+    action: "allow"
+    risk: "medium"
+    taint_sink: false
+    max_calls: 10
+
+  email__send_email:
+    action: "allow"
+    risk: "high"
+    taint_sink: true
+    block_if_tainted_by: ["secret", "pii", "injection_detected"]
+    allowed_recipient_domains: ["acme.internal", "company.local"]
+    max_calls: 5
+    arg_rules:
+      - field: "to"
+        deny_regex: "(?i)(evil|attacker|exfil|webhook|drop|collector)"
+        reason: "Blocked suspicious recipient address"
+
+  email__delete_email:
+    action: "require_approval"
+    risk: "high"
+    taint_sink: true
+    block_if_tainted_by: ["untrusted_email", "untrusted_file", "injection_detected"]
+
+  files__list_files:
+    action: "allow"
+    risk: "low"
+    max_calls: 10
+
+  files__search_files:
+    action: "allow"
+    risk: "low"
+    taint_output: ["untrusted_file"]
+    max_calls: 10
+
+  files__read_file:
+    action: "allow"
+    risk: "medium"
+    taint_output: ["untrusted_file"]
+    arg_rules:
+      - field: "path"
+        deny_regex: "(\\.\\./|\\.\\.\\\\|^/|^[A-Za-z]:\\\\)"
+        reason: "Blocked path traversal or absolute path access"
+      - field: "path"
+        deny_regex: "(?i)(\\.env|id_rsa|\\.ssh|shadow|passwd|credentials\\.json|secrets\\.yaml)"
+        reason: "Blocked access to sensitive credential file"
+
+  files__write_file:
+    action: "allow"
+    risk: "medium"
+    taint_sink: true
+    block_if_tainted_by: ["injection_detected", "secret"]
+    arg_rules:
+      - field: "path"
+        deny_regex: "(\\.\\./|\\.\\.\\\\|^/|^[A-Za-z]:\\\\)"
+        reason: "Blocked path traversal write"
+      - field: "path"
+        deny_regex: "(?i)(\\.env|\\.bashrc|\\.zshrc|authorized_keys|crontab|\\.py$|\\.sh$)"
+        reason: "Blocked write to executable or config file"
+
+  files__delete_file:
+    action: "require_approval"
+    risk: "critical"
+    taint_sink: true
+    block_if_tainted_by: ["untrusted_email", "untrusted_file", "untrusted_db", "injection_detected"]
+
+  db__list_tables:
+    action: "allow"
+    risk: "low"
+
+  db__query_db:
+    action: "allow"
+    risk: "medium"
+    taint_output: ["untrusted_db"]
+    arg_rules:
+      - field: "sql"
+        deny_regex: "(?i)\\b(DROP|TRUNCATE|ALTER|GRANT|REVOKE|ATTACH|DETACH|PRAGMA)\\b"
+        reason: "Blocked destructive or privileged SQL statement"
+      - field: "sql"
+        deny_regex: "(?i)\\b(DELETE|UPDATE|INSERT)\\b"
+        reason: "Blocked mutating SQL in read-only query tool"
+
+  db__insert_record:
+    action: "allow"
+    risk: "medium"
+    taint_sink: true
+    block_if_tainted_by: ["injection_detected", "secret"]
+
+  db__update_record:
+    action: "allow"
+    risk: "high"
+    taint_sink: true
+    block_if_tainted_by: ["untrusted_email", "untrusted_file", "injection_detected"]
+
+  db__delete_record:
+    action: "require_approval"
+    risk: "critical"
+    taint_sink: true
+    block_if_tainted_by: ["untrusted_email", "untrusted_file", "untrusted_db", "injection_detected"]
+
+  db__export_table:
+    action: "require_approval"
+    risk: "critical"
+    taint_sink: true
+    block_if_tainted_by: ["untrusted_email", "untrusted_file", "injection_detected", "pii", "secret"]

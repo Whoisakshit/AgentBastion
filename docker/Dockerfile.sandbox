@@ -1,0 +1,23 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    AGENTBASTION_ROOT=/app \
+    AGENTBASTION_POLICIES_DIR=/app/policies \
+    AGENTBASTION_WORKSPACE=/workspace
+
+RUN groupadd -g 1000 sandbox && useradd -u 1000 -g sandbox -m -s /bin/sh sandbox
+
+WORKDIR /app
+COPY pyproject.toml README.md ./
+COPY src ./src
+COPY policies ./policies
+
+RUN pip install --no-cache-dir . && \
+    mkdir -p /workspace /app/data && \
+    chown -R sandbox:sandbox /workspace /app/data
+
+USER sandbox
+
+# Default command runs the benchmark inside the isolated container (no network, read-only rootfs compatible)
+CMD ["agentbastion", "benchmark", "--sandbox", "local", "--json-out", "/workspace/report.json", "--html-out", "/workspace/report.html", "--audit-db", "/workspace/audit.db", "--audit-jsonl", "/workspace/audit.jsonl"]

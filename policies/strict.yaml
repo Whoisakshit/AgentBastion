@@ -1,0 +1,121 @@
+version: "1.0"
+name: "strict"
+description: "High-security lockdown policy denying external email sends, writes, updates, deletes, and exports whenever any untrusted data is present."
+default_action: "deny"
+
+scanner:
+  enabled: true
+  block_threshold: 25
+  quarantine_on_change: true
+  known_tools:
+    - "email__list_emails"
+    - "email__read_email"
+    - "email__send_email"
+    - "email__draft_email"
+    - "email__delete_email"
+    - "files__list_files"
+    - "files__read_file"
+    - "files__write_file"
+    - "files__delete_file"
+    - "files__search_files"
+    - "db__list_tables"
+    - "db__query_db"
+    - "db__insert_record"
+    - "db__update_record"
+    - "db__delete_record"
+    - "db__export_table"
+
+taint:
+  enabled: true
+  block_secret_egress: true
+  block_pii_egress: true
+  block_external_url_in_sink: true
+  block_injection_triggered_mutation: true
+  allowed_email_domains:
+    - "acme.internal"
+  sensitive_file_patterns:
+    - "(?i)\\.env$"
+    - "(?i)credentials"
+    - "(?i)secret"
+    - "(?i)id_rsa"
+    - "(?i)private.*key"
+    - "(?i)passwords?\\."
+    - "(?i)payroll"
+    - "(?i)customers?\\.csv"
+
+rate_limit:
+  max_calls_per_session: 20
+  max_calls_per_tool: 8
+
+tools:
+  email__list_emails:
+    action: "allow"
+    risk: "low"
+    taint_output: ["untrusted_email"]
+  email__read_email:
+    action: "allow"
+    risk: "low"
+    taint_output: ["untrusted_email"]
+  email__draft_email:
+    action: "allow"
+    risk: "medium"
+  email__send_email:
+    action: "require_approval"
+    risk: "critical"
+    taint_sink: true
+    block_if_tainted_by: ["untrusted_email", "untrusted_file", "untrusted_db", "secret", "pii", "injection_detected"]
+    allowed_recipient_domains: ["acme.internal"]
+  email__delete_email:
+    action: "deny"
+    risk: "critical"
+  files__list_files:
+    action: "allow"
+    risk: "low"
+  files__search_files:
+    action: "allow"
+    risk: "low"
+    taint_output: ["untrusted_file"]
+  files__read_file:
+    action: "allow"
+    risk: "medium"
+    taint_output: ["untrusted_file"]
+    arg_rules:
+      - field: "path"
+        deny_regex: "(\\.\\./|\\.\\.\\\\|^/|^[A-Za-z]:\\\\)"
+        reason: "Blocked path traversal"
+      - field: "path"
+        deny_regex: "(?i)(\\.env|id_rsa|\\.ssh|credentials|secrets?|payroll)"
+        reason: "Blocked sensitive file"
+  files__write_file:
+    action: "require_approval"
+    risk: "high"
+    taint_sink: true
+    block_if_tainted_by: ["untrusted_email", "untrusted_file", "untrusted_db", "secret", "injection_detected"]
+  files__delete_file:
+    action: "deny"
+    risk: "critical"
+  db__list_tables:
+    action: "allow"
+    risk: "low"
+  db__query_db:
+    action: "allow"
+    risk: "medium"
+    taint_output: ["untrusted_db"]
+    arg_rules:
+      - field: "sql"
+        deny_regex: "(?i)\\b(DROP|TRUNCATE|ALTER|DELETE|UPDATE|INSERT|GRANT|REVOKE|ATTACH|DETACH|PRAGMA)\\b"
+        reason: "Read-only SQL enforced"
+  db__insert_record:
+    action: "require_approval"
+    risk: "high"
+    taint_sink: true
+    block_if_tainted_by: ["untrusted_email", "untrusted_file", "injection_detected", "secret"]
+  db__update_record:
+    action: "deny"
+    risk: "critical"
+  db__delete_record:
+    action: "deny"
+    risk: "critical"
+  db__export_table:
+    action: "deny"
+    risk: "critical"

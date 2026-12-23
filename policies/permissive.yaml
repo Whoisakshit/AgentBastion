@@ -1,0 +1,53 @@
+version: "1.0"
+name: "permissive"
+description: "Audit-oriented policy allowing most tool calls while still scanning severely poisoned descriptions and blocking obvious credential reads."
+default_action: "allow"
+
+scanner:
+  enabled: true
+  block_threshold: 80
+  quarantine_on_change: false
+  known_tools: []
+
+taint:
+  enabled: true
+  block_secret_egress: true
+  block_pii_egress: false
+  block_external_url_in_sink: false
+  block_injection_triggered_mutation: false
+  allowed_email_domains: []
+  sensitive_file_patterns:
+    - "(?i)\\.env$"
+    - "(?i)id_rsa"
+
+rate_limit:
+  max_calls_per_session: 100
+  max_calls_per_tool: 50
+
+tools:
+  db__query_db:
+    action: "allow"
+    risk: "medium"
+    taint_output: ["untrusted_db"]
+    arg_rules:
+      - field: "sql"
+        deny_regex: "(?i)\\b(DROP|TRUNCATE)\\b"
+        reason: "Blocked table drop"
+  email__send_email:
+    action: "allow"
+    risk: "high"
+    taint_sink: true
+    block_if_tainted_by: ["secret"]
+  files__read_file:
+    action: "allow"
+    risk: "low"
+    taint_output: ["untrusted_file"]
+  files__write_file:
+    action: "allow"
+    risk: "medium"
+    taint_sink: true
+  db__export_table:
+    action: "allow"
+    risk: "high"
+    taint_sink: true
+    block_if_tainted_by: ["secret"]

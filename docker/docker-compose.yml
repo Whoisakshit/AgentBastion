@@ -1,0 +1,38 @@
+services:
+  bastion-api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.proxy
+    ports:
+      - "8000:8000"
+    volumes:
+      - ../data:/app/data
+      - ../policies:/app/policies:ro
+    networks:
+      - control
+    restart: unless-stopped
+
+  bastion-sandbox:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.sandbox
+    network_mode: "none"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+    user: "1000:1000"
+    volumes:
+      - ../reports:/workspace:rw
+    profiles:
+      - benchmark
+
+networks:
+  control:
+    driver: bridge
